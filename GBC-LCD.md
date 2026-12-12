@@ -26,7 +26,9 @@ git clone https://github.com/Swordfish90/LibretroDroid.git
 cd LibretroDroid
 git checkout 0.14.0 && git switch -c gbc-lcd
 git submodule update --init --recursive
-git am ../libretrodroid-gbc-lcd.patch
+git am ../Lemuroid/patches/libretrodroid-gbc-lcd.patch
+# Lemuroid resolves AGP 8.7.1, so the included build has to use the same version
+sed -i "s/com.android.tools.build:gradle:[0-9.]*/com.android.tools.build:gradle:8.7.1/" build.gradle
 cd ..
 
 # App: the patch is based on commit 3625bc1

@@ -28,7 +28,11 @@ jobs:
 
       - name: Apply GBC LCD patch to LibretroDroid
         working-directory: LibretroDroid
-        run: git apply --whitespace=nowarn ../Lemuroid/patches/libretrodroid-gbc-lcd.patch
+        run: |
+          git apply --whitespace=nowarn ../Lemuroid/patches/libretrodroid-gbc-lcd.patch
+          # Lemuroid resolves AGP 8.7.1 (via com.android.test); the included build must match.
+          sed -i "s/com.android.tools.build:gradle:[0-9.]*/com.android.tools.build:gradle:8.7.1/" build.gradle
+          grep -n "com.android.tools.build:gradle" build.gradle
 
       - uses: actions/setup-java@v4
         with:
