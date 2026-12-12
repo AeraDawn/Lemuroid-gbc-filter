@@ -22,10 +22,13 @@ include(
 project(":bundled-cores").projectDir = File("lemuroid-cores/bundled-cores")
 
 // Use the patched LibretroDroid (GBC LCD shader) from ../LibretroDroid instead of the JitPack artifact.
-includeBuild("../LibretroDroid") {
-    dependencySubstitution {
-        substitute(module("com.github.Swordfish90:LibretroDroid"))
-            .using(project(":libretrodroid"))
+// Falls back to the JitPack artifact when the folder is absent (e.g. lint-only CI jobs).
+if (File(rootDir, "../LibretroDroid/libretrodroid").exists()) {
+    includeBuild("../LibretroDroid") {
+        dependencySubstitution {
+            substitute(module("com.github.Swordfish90:LibretroDroid"))
+                .using(project(":libretrodroid"))
+        }
     }
 }
 
