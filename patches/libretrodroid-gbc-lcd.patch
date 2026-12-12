@@ -1,0 +1,493 @@
+From 23030eaad11c2657e2881f8ba09294aace2aa713 Mon Sep 17 00:00:00 2001
+From: GBC LCD fork <fork@example.com>
+Date: Fri, 11 Dec 2026 23:19:54 -0500
+Subject: [PATCH] Add Game Boy Color LCD shader with response-time ghosting
+
+---
+ libretrodroid/src/main/cpp/shadermanager.cpp  | 135 ++++++++++++++++-
+ libretrodroid/src/main/cpp/shadermanager.h    |  10 ++
+ libretrodroid/src/main/cpp/video.cpp          | 136 +++++++++++++++++-
+ libretrodroid/src/main/cpp/video.h            |  14 ++
+ .../swordfish/libretrodroid/GLRetroView.kt    |  14 ++
+ .../libretrodroid/LibretroDroid.java          |  11 ++
+ .../swordfish/libretrodroid/ShaderConfig.kt   |  17 +++
+ 7 files changed, 335 insertions(+), 2 deletions(-)
+
+diff --git a/libretrodroid/src/main/cpp/shadermanager.cpp b/libretrodroid/src/main/cpp/shadermanager.cpp
+index b853a6a..c9dff53 100644
+--- a/libretrodroid/src/main/cpp/shadermanager.cpp
++++ b/libretrodroid/src/main/cpp/shadermanager.cpp
+@@ -1527,6 +1527,130 @@ const std::string ShaderManager::cut3UpscalePass2Fragment =
+     "  gl_FragColor = vec4(final.rgb, 1.0);\n"
+     "}";
+ 
++// ---------------------------------------------------------------------------------------------
++// Game Boy Color LCD
++//
++// Two stages:
++//  1) gbcLcdHistoryFragment runs once per emulated frame at native resolution (160x144) and
++//     integrates the incoming frame into a persistent buffer, emulating the slow, asymmetric
++//     response time of the GBC's passive reflective LCD (ghosting / motion trails). Because it is
++//     tied to emulated frames and not to display refresh, it behaves the same on 60/90/120Hz.
++//  2) gbcLcdFragment runs at screen resolution: GBC color response (Pokefan531's measured gbc-color
++//     matrix, applied in linear light), the dot-matrix grid between cells and faint RGB subpixel
++//     stripes. Grid and subpixels fade out automatically when there aren't enough screen pixels
++//     per GBC pixel to draw them without aliasing.
++//
++// The core's own color correction and frame mixing should be disabled when this is used.
++// ---------------------------------------------------------------------------------------------
++
++const std::unordered_map<std::string, std::string> ShaderManager::gbcLcdParams = {
++    { "GBC_COLOR_CORRECTION", "1.0" },  // 0..1 mix between raw and GBC-accurate colors
++    { "GBC_LUMINANCE", "0.94" },        // GBC panel is darker than a modern display
++    { "GBC_TARGET_GAMMA", "2.2" },
++    { "GBC_DISPLAY_GAMMA", "2.2" },
++    { "GBC_GRID_STRENGTH", "1.0" },     // 0..1 visibility of the dot matrix
++    { "GBC_GRID_GAP", "0.14" },         // gap between cells as a fraction of the pixel pitch
++    { "GBC_GAP_BRIGHTNESS", "0.45" },   // brightness of the gaps relative to the cell
++    { "GBC_SUBPIXELS", "0.20" },        // 0..1 visibility of vertical RGB stripes
++    { "GBC_GHOSTING", "1.0" },          // 0 disables ghosting, 1 is the calibrated response
++    { "GBC_RESPONSE_RISE", "0.42" },    // fraction of a light-going transition completed per frame
++    { "GBC_RESPONSE_FALL", "0.55" },    // fraction of a dark-going transition completed per frame
++};
++
++const std::string ShaderManager::gbcLcdHistoryFragment = R"GLSL(
++#ifdef GL_FRAGMENT_PRECISION_HIGH
++#define HIGHP highp
++#else
++#define HIGHP mediump
++#endif
++precision mediump float;
++
++uniform lowp sampler2D texture;
++uniform lowp sampler2D previousPass;
++uniform mediump float historyReset;
++varying HIGHP vec2 coords;
++
++void main() {
++  vec3 current = texture2D(texture, coords).rgb;
++  vec3 previous = texture2D(previousPass, coords).rgb;
++
++  // Liquid crystal response is a property of transmitted light, so integrate in linear space.
++  vec3 currentLinear = pow(current, vec3(2.2));
++  vec3 previousLinear = pow(previous, vec3(2.2));
++
++  vec3 response = mix(
++    vec3(GBC_RESPONSE_FALL),
++    vec3(GBC_RESPONSE_RISE),
++    step(previousLinear, currentLinear)
++  );
++  response = mix(vec3(1.0), response, clamp(GBC_GHOSTING, 0.0, 1.0));
++  response = max(response, vec3(historyReset));
++
++  vec3 result = pow(mix(previousLinear, currentLinear, response), vec3(1.0 / 2.2));
++
++  // Snap to target once within 8-bit precision so values never get stuck one step away.
++  result = mix(result, current, step(abs(result - current), vec3(1.5 / 255.0)));
++
++  gl_FragColor = vec4(result, 1.0);
++}
++)GLSL";
++
++const std::string ShaderManager::gbcLcdFragment = R"GLSL(
++#ifdef GL_FRAGMENT_PRECISION_HIGH
++#define HIGHP highp
++#else
++#define HIGHP mediump
++#endif
++precision mediump float;
++
++uniform HIGHP vec2 textureSize;
++uniform lowp sampler2D texture;
++uniform mediump float screenDensity;
++
++varying HIGHP vec2 coords;
++varying HIGHP vec2 screenCoords;
++
++// Columns of Pokefan531's GBC color matrix (output = R * col0 + G * col1 + B * col2).
++const mat3 gbcMatrix = mat3(
++   0.820, 0.125, 0.195,
++   0.240, 0.665, 0.075,
++  -0.060, 0.210, 0.730
++);
++
++float cellMask(vec2 f, float aa) {
++  float h = GBC_GRID_GAP * 0.5;
++  vec2 m = smoothstep(vec2(h - aa), vec2(h + aa), f) *
++           smoothstep(vec2(h - aa), vec2(h + aa), vec2(1.0) - f);
++  return m.x * m.y;
++}
++
++void main() {
++  HIGHP vec2 pixel = floor(screenCoords);
++  vec2 f = screenCoords - pixel;
++
++  vec3 color = texture2D(texture, (pixel + vec2(0.5)) / textureSize).rgb;
++  vec3 linear = pow(color, vec3(GBC_TARGET_GAMMA));
++
++  vec3 corrected = clamp(gbcMatrix * (linear * GBC_LUMINANCE), 0.0, 1.0);
++  linear = mix(linear, corrected, clamp(GBC_COLOR_CORRECTION, 0.0, 1.0));
++
++  // Half a screen pixel, in GBC pixel units: width of the antialiased edge.
++  float aa = 0.5 / max(screenDensity, 1.0);
++
++  float gridAmount = clamp(GBC_GRID_STRENGTH, 0.0, 1.0) * smoothstep(2.0, 4.0, screenDensity);
++  float cell = cellMask(f, aa);
++  linear *= mix(1.0, mix(GBC_GAP_BRIGHTNESS, 1.0, cell), gridAmount);
++
++  float subpixelAmount = clamp(GBC_SUBPIXELS, 0.0, 1.0) * smoothstep(5.0, 9.0, screenDensity);
++  float r = 1.0 - smoothstep(1.0 / 3.0 - aa, 1.0 / 3.0 + aa, f.x);
++  float b = smoothstep(2.0 / 3.0 - aa, 2.0 / 3.0 + aa, f.x);
++  vec3 stripes = 3.0 * vec3(r, 1.0 - r - b, b);
++  linear *= mix(vec3(1.0), stripes, subpixelAmount);
++
++  gl_FragColor = vec4(pow(clamp(linear, 0.0, 1.0), vec3(1.0 / GBC_DISPLAY_GAMMA)), 1.0);
++}
++)GLSL";
++
+ ShaderManager::Chain ShaderManager::getShader(const ShaderManager::Config& config) {
+     switch (config.type) {
+     case Type::SHADER_DEFAULT: {
+@@ -1545,6 +1669,13 @@ ShaderManager::Chain ShaderManager::getShader(const ShaderManager::Config& confi
+         return { { { defaultShaderVertex, defaultSharpFragment, true, 1.0 } }, true };
+     }
+ 
++    case Type::SHADER_GBC_LCD: {
++        std::string defines = buildDefines(gbcLcdParams, config.params);
++        Chain chain = { { { defaultShaderVertex, defines + gbcLcdFragment, false, 1.0 } }, false };
++        chain.historyPass = Pass { defaultShaderVertex, defines + gbcLcdHistoryFragment, false, 1.0 };
++        return chain;
++    }
++
+     case Type::SHADER_UPSCALE_CUT: {
+         std::string defines = buildDefines(cutUpscaleParams, config.params);
+         return { { {
+@@ -1620,7 +1751,9 @@ std::string ShaderManager::buildDefines(
+ }
+ 
+ bool ShaderManager::Chain::operator==(const ShaderManager::Chain &other) const {
+-    return this->passes == other.passes && this->linearTexture == other.linearTexture;
++    return this->passes == other.passes &&
++           this->linearTexture == other.linearTexture &&
++           this->historyPass == other.historyPass;
+ }
+ 
+ bool ShaderManager::Chain::operator!=(const ShaderManager::Chain &other) const {
+diff --git a/libretrodroid/src/main/cpp/shadermanager.h b/libretrodroid/src/main/cpp/shadermanager.h
+index 4407e8b..a314d24 100644
+--- a/libretrodroid/src/main/cpp/shadermanager.h
++++ b/libretrodroid/src/main/cpp/shadermanager.h
+@@ -21,6 +21,7 @@
+ #include <string>
+ #include <unordered_map>
+ #include <vector>
++#include <optional>
+ 
+ namespace libretrodroid {
+ 
+@@ -38,6 +39,10 @@ public:
+     struct Chain {
+         std::vector<Pass> passes;
+         bool linearTexture;
++        // Optional pass rendered at native resolution once per emulated frame. It receives the
++        // current frame as `texture` and its own previous output as `previousPass`, and its result
++        // replaces the core texture as input of the main chain. Used to emulate LCD response time.
++        std::optional<Pass> historyPass = std::nullopt;
+ 
+         bool operator==(const ShaderManager::Chain &other) const;
+         bool operator!=(const ShaderManager::Chain &other) const;
+@@ -51,6 +56,7 @@ public:
+         SHADER_UPSCALE_CUT = 4,
+         SHADER_UPSCALE_CUT2 = 5,
+         SHADER_UPSCALE_CUT3 = 6,
++        SHADER_GBC_LCD = 7,
+     };
+ 
+     struct Config {
+@@ -70,6 +76,10 @@ private:
+     static const std::string crtShaderFragment;
+     static const std::string lcdShaderFragment;
+ 
++    static const std::unordered_map<std::string, std::string> gbcLcdParams;
++    static const std::string gbcLcdHistoryFragment;
++    static const std::string gbcLcdFragment;
++
+     static const std::unordered_map<std::string, std::string> cutUpscaleParams;
+     static const std::string cutUpscaleVertex;
+     static const std::string cutUpscaleFragment;
+diff --git a/libretrodroid/src/main/cpp/video.cpp b/libretrodroid/src/main/cpp/video.cpp
+index a75dbaf..09d77f4 100644
+--- a/libretrodroid/src/main/cpp/video.cpp
++++ b/libretrodroid/src/main/cpp/video.cpp
+@@ -134,11 +134,142 @@ void Video::updateProgram() {
+         shadersChain.push_back(shader);
+     });
+ 
++    if (historyShader.has_value()) {
++        glDeleteProgram(historyShader->gProgram);
++        historyShader = std::nullopt;
++    }
++    releaseHistory();
++
++    if (shaders.historyPass.has_value()) {
++        auto& pass = shaders.historyPass.value();
++        auto shader = ShaderChainEntry { };
++        shader.gProgram = createProgram(pass.vertex.data(), pass.fragment.data());
++        if (!shader.gProgram) {
++            LOGE("Could not create history gl program.");
++            throw std::runtime_error("Cannot create history gl program");
++        }
++        shader.gvPositionHandle = glGetAttribLocation(shader.gProgram, "vPosition");
++        shader.gvCoordinateHandle = glGetAttribLocation(shader.gProgram, "vCoordinate");
++        shader.gTextureHandle = glGetUniformLocation(shader.gProgram, "texture");
++        shader.gPreviousPassTextureHandle = glGetUniformLocation(shader.gProgram, "previousPass");
++        shader.gTextureSizeHandle = glGetUniformLocation(shader.gProgram, "textureSize");
++        shader.gScreenDensityHandle = glGetUniformLocation(shader.gProgram, "screenDensity");
++        gHistoryResetHandle = glGetUniformLocation(shader.gProgram, "historyReset");
++        historyShader = shader;
++    }
++
+     renderer->setShaders(shaders);
+ }
+ 
++void Video::releaseHistory() {
++    if (historyFramebuffers[0] != 0) {
++        glDeleteFramebuffers(2, historyFramebuffers);
++        glDeleteTextures(2, historyTextures);
++    }
++    historyFramebuffers[0] = historyFramebuffers[1] = 0;
++    historyTextures[0] = historyTextures[1] = 0;
++    historyWidth = 0;
++    historyHeight = 0;
++    historyIndex = 0;
++    historyNeedsReset = true;
++}
++
++GLuint Video::getSourceTexture() {
++    if (historyShader.has_value() && historyTextures[historyIndex] != 0) {
++        return historyTextures[historyIndex];
++    }
++    return renderer->getTexture();
++}
++
++void Video::updateHistory(bool newFrame) {
++    if (!historyShader.has_value()) return;
++
++    auto width = (unsigned int) getTextureWidth();
++    auto height = (unsigned int) getTextureHeight();
++    if (width == 0 || height == 0) return;
++
++    if (width != historyWidth || height != historyHeight) {
++        releaseHistory();
++
++        glGenFramebuffers(2, historyFramebuffers);
++        glGenTextures(2, historyTextures);
++        for (int i = 0; i < 2; ++i) {
++            glBindTexture(GL_TEXTURE_2D, historyTextures[i]);
++            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++
++            glBindFramebuffer(GL_FRAMEBUFFER, historyFramebuffers[i]);
++            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, historyTextures[i], 0);
++            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
++                LOGE("History framebuffer is incomplete. Ghosting disabled.");
++                glBindFramebuffer(GL_FRAMEBUFFER, 0);
++                glBindTexture(GL_TEXTURE_2D, 0);
++                releaseHistory();
++                glDeleteProgram(historyShader->gProgram);
++                historyShader = std::nullopt;
++                return;
++            }
++        }
++        glBindTexture(GL_TEXTURE_2D, 0);
++        historyWidth = width;
++        historyHeight = height;
++        historyNeedsReset = true;
++        newFrame = true;
++    }
++
++    // Integrate only when the core produced a new frame, so the response is tied to the
++    // emulated refresh rate rather than to the display's.
++    if (!newFrame) return;
++
++    auto& shader = historyShader.value();
++    int readIndex = historyIndex;
++    int writeIndex = 1 - historyIndex;
++
++    glBindFramebuffer(GL_FRAMEBUFFER, historyFramebuffers[writeIndex]);
++    glViewport(0, 0, (GLsizei) width, (GLsizei) height);
++    glUseProgram(shader.gProgram);
++
++    auto& vertices = videoLayout.getFramebufferVertices();
++    glVertexAttribPointer(shader.gvPositionHandle, 2, GL_FLOAT, GL_FALSE, 0, vertices.data());
++    glEnableVertexAttribArray(shader.gvPositionHandle);
++
++    auto& coordinates = videoLayout.getTextureCoordinates();
++    glVertexAttribPointer(shader.gvCoordinateHandle, 2, GL_FLOAT, GL_FALSE, 0, coordinates.data());
++    glEnableVertexAttribArray(shader.gvCoordinateHandle);
++
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, renderer->getTexture());
++    glUniform1i(shader.gTextureHandle, 0);
++
++    glActiveTexture(GL_TEXTURE0 + 1);
++    glBindTexture(GL_TEXTURE_2D, historyTextures[readIndex]);
++    glUniform1i(shader.gPreviousPassTextureHandle, 1);
++
++    glUniform1f(gHistoryResetHandle, historyNeedsReset ? 1.0F : 0.0F);
++    glUniform2f(shader.gTextureSizeHandle, getTextureWidth(), getTextureHeight());
++    glUniform1f(shader.gScreenDensityHandle, 1.0F);
++
++    glDrawArrays(GL_TRIANGLES, 0, 6);
++
++    glDisableVertexAttribArray(shader.gvPositionHandle);
++    glDisableVertexAttribArray(shader.gvCoordinateHandle);
++
++    glActiveTexture(GL_TEXTURE0 + 1);
++    glBindTexture(GL_TEXTURE_2D, 0);
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, 0);
++    glUseProgram(0);
++
++    historyIndex = writeIndex;
++    historyNeedsReset = false;
++}
++
+ void Video::renderFrame() {
+     if (skipDuplicateFrames && !isDirty) return;
++    bool newFrame = isDirty;
+     isDirty = false;
+ 
+     glDisable(GL_DEPTH_TEST);
+@@ -159,6 +290,9 @@ void Video::renderFrame() {
+     }
+ 
+     updateProgram();
++    updateHistory(newFrame);
++    GLuint sourceTexture = getSourceTexture();
++
+     for (int i = 0; i < shadersChain.size(); ++i) {
+         auto shader = shadersChain[i];
+         auto passData = renderer->getPassData(i);
+@@ -184,7 +318,7 @@ void Video::renderFrame() {
+         glEnableVertexAttribArray(shader.gvCoordinateHandle);
+ 
+         glActiveTexture(GL_TEXTURE0);
+-        glBindTexture(GL_TEXTURE_2D, renderer->getTexture());
++        glBindTexture(GL_TEXTURE_2D, sourceTexture);
+         glUniform1i(shader.gTextureHandle, 0);
+ 
+         if (shader.gPreviousPassTextureHandle != -1 && passData.texture.has_value()) {
+diff --git a/libretrodroid/src/main/cpp/video.h b/libretrodroid/src/main/cpp/video.h
+index 05bd6b6..66cfb53 100644
+--- a/libretrodroid/src/main/cpp/video.h
++++ b/libretrodroid/src/main/cpp/video.h
+@@ -96,6 +96,10 @@ private:
+ 
+     void initializeRenderer(RenderingOptions renderingOptions);
+ 
++    void updateHistory(bool newFrame);
++    void releaseHistory();
++    GLuint getSourceTexture();
++
+ private:
+     ShaderManager::Config requestedShaderConfig = ShaderManager::Config {
+         ShaderManager::Type::SHADER_DEFAULT
+@@ -107,6 +111,16 @@ private:
+ 
+     std::vector<ShaderChainEntry> shadersChain;
+ 
++    // Frame history used by shaders that emulate LCD response time (see ShaderManager::Chain).
++    std::optional<ShaderChainEntry> historyShader = std::nullopt;
++    GLint gHistoryResetHandle = -1;
++    GLuint historyFramebuffers[2] = { 0, 0 };
++    GLuint historyTextures[2] = { 0, 0 };
++    unsigned int historyWidth = 0;
++    unsigned int historyHeight = 0;
++    int historyIndex = 0;
++    bool historyNeedsReset = true;
++
+     bool immersiveModeEnabled = false;
+     ImmersiveMode immersiveMode;
+     VideoLayout videoLayout;
+diff --git a/libretrodroid/src/main/java/com/swordfish/libretrodroid/GLRetroView.kt b/libretrodroid/src/main/java/com/swordfish/libretrodroid/GLRetroView.kt
+index 7eb8602..8fc3d58 100644
+--- a/libretrodroid/src/main/java/com/swordfish/libretrodroid/GLRetroView.kt
++++ b/libretrodroid/src/main/java/com/swordfish/libretrodroid/GLRetroView.kt
+@@ -413,6 +413,20 @@ class GLRetroView(
+             is ShaderConfig.CRT -> GLRetroShader(LibretroDroid.SHADER_CRT)
+             is ShaderConfig.LCD -> GLRetroShader(LibretroDroid.SHADER_LCD)
+             is ShaderConfig.Sharp -> GLRetroShader(LibretroDroid.SHADER_SHARP)
++            is ShaderConfig.GBCLCD -> GLRetroShader(
++                LibretroDroid.SHADER_GBC_LCD,
++                buildParams(
++                    LibretroDroid.SHADER_GBC_LCD_PARAM_COLOR_CORRECTION to toParam(config.colorCorrection),
++                    LibretroDroid.SHADER_GBC_LCD_PARAM_LUMINANCE to toParam(config.luminance),
++                    LibretroDroid.SHADER_GBC_LCD_PARAM_GRID_STRENGTH to toParam(config.gridStrength),
++                    LibretroDroid.SHADER_GBC_LCD_PARAM_GRID_GAP to toParam(config.gridGap),
++                    LibretroDroid.SHADER_GBC_LCD_PARAM_GAP_BRIGHTNESS to toParam(config.gapBrightness),
++                    LibretroDroid.SHADER_GBC_LCD_PARAM_SUBPIXELS to toParam(config.subpixels),
++                    LibretroDroid.SHADER_GBC_LCD_PARAM_GHOSTING to toParam(config.ghosting),
++                    LibretroDroid.SHADER_GBC_LCD_PARAM_RESPONSE_RISE to toParam(config.responseRise),
++                    LibretroDroid.SHADER_GBC_LCD_PARAM_RESPONSE_FALL to toParam(config.responseFall),
++                )
++            )
+             is ShaderConfig.CUT -> GLRetroShader(
+                 LibretroDroid.SHADER_UPSCALE_CUT,
+                 buildParams(
+diff --git a/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java b/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
+index 50eafa1..3dc8d7c 100644
+--- a/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
++++ b/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
+@@ -37,6 +37,17 @@ public class LibretroDroid {
+     public static final int SHADER_UPSCALE_CUT = 4;
+     public static final int SHADER_UPSCALE_CUT2 = 5;
+     public static final int SHADER_UPSCALE_CUT3 = 6;
++    public static final int SHADER_GBC_LCD = 7;
++
++    public static final String SHADER_GBC_LCD_PARAM_COLOR_CORRECTION = "GBC_COLOR_CORRECTION";
++    public static final String SHADER_GBC_LCD_PARAM_LUMINANCE = "GBC_LUMINANCE";
++    public static final String SHADER_GBC_LCD_PARAM_GRID_STRENGTH = "GBC_GRID_STRENGTH";
++    public static final String SHADER_GBC_LCD_PARAM_GRID_GAP = "GBC_GRID_GAP";
++    public static final String SHADER_GBC_LCD_PARAM_GAP_BRIGHTNESS = "GBC_GAP_BRIGHTNESS";
++    public static final String SHADER_GBC_LCD_PARAM_SUBPIXELS = "GBC_SUBPIXELS";
++    public static final String SHADER_GBC_LCD_PARAM_GHOSTING = "GBC_GHOSTING";
++    public static final String SHADER_GBC_LCD_PARAM_RESPONSE_RISE = "GBC_RESPONSE_RISE";
++    public static final String SHADER_GBC_LCD_PARAM_RESPONSE_FALL = "GBC_RESPONSE_FALL";
+ 
+     public static final String SHADER_UPSCALE_CUT_PARAM_USE_DYNAMIC_BLEND = "USE_DYNAMIC_BLEND";
+     public static final String SHADER_UPSCALE_CUT_PARAM_BLEND_MIN_CONTRAST_EDGE = "BLEND_MIN_CONTRAST_EDGE";
+diff --git a/libretrodroid/src/main/java/com/swordfish/libretrodroid/ShaderConfig.kt b/libretrodroid/src/main/java/com/swordfish/libretrodroid/ShaderConfig.kt
+index 5bf4514..19615c4 100644
+--- a/libretrodroid/src/main/java/com/swordfish/libretrodroid/ShaderConfig.kt
++++ b/libretrodroid/src/main/java/com/swordfish/libretrodroid/ShaderConfig.kt
+@@ -24,6 +24,23 @@ sealed interface ShaderConfig {
+     object LCD : ShaderConfig
+     object Sharp : ShaderConfig
+ 
++    /**
++     * Game Boy Color LCD: measured GBC color response, dot-matrix grid, RGB subpixel stripes and
++     * LCD response-time ghosting. Disable the core's own color correction and frame blending
++     * (e.g. Gambatte's gambatte_gbc_color_correction and gambatte_mix_frames) when using it.
++     */
++    data class GBCLCD(
++        val colorCorrection: Float = 1.0f,
++        val luminance: Float = 0.94f,
++        val gridStrength: Float = 1.0f,
++        val gridGap: Float = 0.14f,
++        val gapBrightness: Float = 0.45f,
++        val subpixels: Float = 0.20f,
++        val ghosting: Float = 1.0f,
++        val responseRise: Float = 0.42f,
++        val responseFall: Float = 0.55f,
++    ) : ShaderConfig
++
+     data class CUT(
+         val useDynamicBlend: Boolean = true,
+         val blendMinContrastEdge: Float = 0.0f,
+-- 
+2.43.0
+

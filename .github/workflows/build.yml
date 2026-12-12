@@ -1,0 +1,63 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Lemuroid (GBC LCD fork)
+        uses: actions/checkout@v4
+        with:
+          path: Lemuroid
+          submodules: recursive
+
+      - name: Checkout LibretroDroid 0.14.0
+        uses: actions/checkout@v4
+        with:
+          repository: Swordfish90/LibretroDroid
+          ref: '0.14.0'
+          path: LibretroDroid
+          submodules: recursive
+
+      - name: Apply GBC LCD patch to LibretroDroid
+        working-directory: LibretroDroid
+        run: git apply --whitespace=nowarn ../Lemuroid/patches/libretrodroid-gbc-lcd.patch
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK
+        working-directory: Lemuroid
+        run: ./gradlew assembleFreeBundleDebug --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          find Lemuroid/lemuroid-app/build/outputs/apk -name '*.apk' -exec cp {} dist/ \;
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lemuroid-gbc-lcd-apk
+          path: dist/*.apk
+
+      - name: Publish to the "latest" release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest build
+          prerelease: true
+          files: dist/*.apk
