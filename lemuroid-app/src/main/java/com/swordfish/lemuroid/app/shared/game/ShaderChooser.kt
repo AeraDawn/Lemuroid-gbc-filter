@@ -86,10 +86,11 @@ object ShaderChooser {
         variables: Map<String, String>,
     ): Map<String, String> {
         if (shader !is ShaderConfig.GBCLCD) return variables
-        return variables + mapOf(
-            "gambatte_gbc_color_correction" to "disabled",
-            "gambatte_mix_frames" to "disabled",
-        )
+        return variables +
+            mapOf(
+                "gambatte_gbc_color_correction" to "disabled",
+                "gambatte_mix_frames" to "disabled",
+            )
     }
 
     private fun getHDShaderForSystem(
