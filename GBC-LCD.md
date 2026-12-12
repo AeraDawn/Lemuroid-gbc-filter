@@ -36,12 +36,12 @@ git checkout 3625bc121d5d79fd4b80ce930fb0f3236c9334e8 && git switch -c gbc-lcd
 git submodule update --init --recursive
 git am ../lemuroid-gbc-lcd.patch
 
-./gradlew assembleFreeBundleDebug   # or open the Lemuroid folder in Android Studio
+./gradlew assembleFreeDynamicDebug   # or open the Lemuroid folder in Android Studio
 ```
 
 `LibretroDroid` and `Lemuroid` must be sibling folders. Lemuroid's `settings.gradle.kts` uses `includeBuild("../LibretroDroid")` to build against the patched library instead of the JitPack artifact.
 
-The build variant names can change between Lemuroid versions. Run `./gradlew tasks` to see the current `assemble*` tasks. The "free bundle" variant includes the cores in the APK.
+The build variant names can change between Lemuroid versions. Run `./gradlew tasks` to see the current `assemble*` tasks. The "free dynamic" variant downloads cores the first time you open a system; use `assembleFreeBundleDebug` to build them into the APK instead.
 
 ## Use
 
