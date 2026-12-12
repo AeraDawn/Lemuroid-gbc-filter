@@ -1,7 +1,7 @@
 From 23030eaad11c2657e2881f8ba09294aace2aa713 Mon Sep 17 00:00:00 2001
 From: GBC LCD fork <fork@example.com>
 Date: Fri, 11 Dec 2026 23:19:54 -0500
-Subject: [PATCH] Add Game Boy Color LCD shader with response-time ghosting
+Subject: [PATCH 1/2] Add Game Boy Color LCD shader with response-time ghosting
 
 ---
  libretrodroid/src/main/cpp/shadermanager.cpp  | 135 ++++++++++++++++-
@@ -488,6 +488,109 @@ index 5bf4514..19615c4 100644
      data class CUT(
          val useDynamicBlend: Boolean = true,
          val blendMinContrastEdge: Float = 0.0f,
+-- 
+2.43.0
+
+
+From dbaace715eda7da9f946657950b2dbaa93710a15 Mon Sep 17 00:00:00 2001
+From: GBC LCD fork <fork@example.com>
+Date: Fri, 11 Dec 2026 23:35:54 -0500
+Subject: [PATCH 2/2] Add missing standard includes (needed by NDK 27)
+
+---
+ libretrodroid/src/main/cpp/environment.cpp   | 1 +
+ libretrodroid/src/main/cpp/libretrodroid.cpp | 1 +
+ libretrodroid/src/main/cpp/libretrodroid.h   | 1 +
+ libretrodroid/src/main/cpp/rumble.h          | 1 +
+ libretrodroid/src/main/cpp/shadermanager.cpp | 1 +
+ libretrodroid/src/main/cpp/utils/javautils.h | 1 +
+ libretrodroid/src/main/cpp/video.cpp         | 1 +
+ 7 files changed, 7 insertions(+)
+
+diff --git a/libretrodroid/src/main/cpp/environment.cpp b/libretrodroid/src/main/cpp/environment.cpp
+index 941de81..f63831f 100644
+--- a/libretrodroid/src/main/cpp/environment.cpp
++++ b/libretrodroid/src/main/cpp/environment.cpp
+@@ -17,6 +17,7 @@
+ 
+ #define MODULE_NAME_CORE "Libretro Core"
+ 
++#include <algorithm>
+ #include <utility>
+ #include <vector>
+ #include <string>
+diff --git a/libretrodroid/src/main/cpp/libretrodroid.cpp b/libretrodroid/src/main/cpp/libretrodroid.cpp
+index 60640c4..d6de198 100644
+--- a/libretrodroid/src/main/cpp/libretrodroid.cpp
++++ b/libretrodroid/src/main/cpp/libretrodroid.cpp
+@@ -15,6 +15,7 @@
+  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#include <algorithm>
+ #include <jni.h>
+ 
+ #include <EGL/egl.h>
+diff --git a/libretrodroid/src/main/cpp/libretrodroid.h b/libretrodroid/src/main/cpp/libretrodroid.h
+index b507aee..03bf835 100644
+--- a/libretrodroid/src/main/cpp/libretrodroid.h
++++ b/libretrodroid/src/main/cpp/libretrodroid.h
+@@ -18,6 +18,7 @@
+ #ifndef LIBRETRODROID_LIBRETRODROID_H
+ #define LIBRETRODROID_LIBRETRODROID_H
+ 
++#include <functional>
+ #include <jni.h>
+ 
+ #include <EGL/egl.h>
+diff --git a/libretrodroid/src/main/cpp/rumble.h b/libretrodroid/src/main/cpp/rumble.h
+index 354ec2f..6f5751e 100644
+--- a/libretrodroid/src/main/cpp/rumble.h
++++ b/libretrodroid/src/main/cpp/rumble.h
+@@ -18,6 +18,7 @@
+ #ifndef LIBRETRODROID_RUMBLE_H
+ #define LIBRETRODROID_RUMBLE_H
+ 
++#include <functional>
+ #include <array>
+ 
+ #include "rumblestate.h"
+diff --git a/libretrodroid/src/main/cpp/shadermanager.cpp b/libretrodroid/src/main/cpp/shadermanager.cpp
+index c9dff53..c4c9c98 100644
+--- a/libretrodroid/src/main/cpp/shadermanager.cpp
++++ b/libretrodroid/src/main/cpp/shadermanager.cpp
+@@ -15,6 +15,7 @@
+  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#include <algorithm>
+ #include "shadermanager.h"
+ 
+ namespace libretrodroid {
+diff --git a/libretrodroid/src/main/cpp/utils/javautils.h b/libretrodroid/src/main/cpp/utils/javautils.h
+index 3ff492a..91b0bb9 100644
+--- a/libretrodroid/src/main/cpp/utils/javautils.h
++++ b/libretrodroid/src/main/cpp/utils/javautils.h
+@@ -18,6 +18,7 @@
+ #ifndef LIBRETRODROID_JAVAUTILS_H
+ #define LIBRETRODROID_JAVAUTILS_H
+ 
++#include <functional>
+ #include "unordered_map"
+ #include "string"
+ 
+diff --git a/libretrodroid/src/main/cpp/video.cpp b/libretrodroid/src/main/cpp/video.cpp
+index 09d77f4..2d21711 100644
+--- a/libretrodroid/src/main/cpp/video.cpp
++++ b/libretrodroid/src/main/cpp/video.cpp
+@@ -15,6 +15,7 @@
+  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#include <algorithm>
+ #include <GLES2/gl2.h>
+ #include <EGL/egl.h>
+ #include <cstdlib>
 -- 
 2.43.0
 

@@ -16,34 +16,24 @@ GitHub Actions builds the APK on every push to `master`. Get it from the **lates
 
 ## Build locally
 
-You need Android Studio, or the Android SDK plus NDK and CMake 3.22.1.
+You need Android Studio, or the Android SDK with NDK and CMake 3.22.1.
 
 ```bash
 mkdir lemuroid-gbc && cd lemuroid-gbc
 
-# Library: the patch is based on tag 0.14.0, which is the version Lemuroid uses
-git clone https://github.com/Swordfish90/LibretroDroid.git
+git clone --recursive https://github.com/AeraDawn/Lemuroid-gbc-filter.git Lemuroid
+
+git clone --recursive --branch 0.14.0 https://github.com/Swordfish90/LibretroDroid.git
 cd LibretroDroid
-git checkout 0.14.0 && git switch -c gbc-lcd
-git submodule update --init --recursive
-git am ../Lemuroid/patches/libretrodroid-gbc-lcd.patch
+git apply --whitespace=nowarn ../Lemuroid/patches/libretrodroid-gbc-lcd.patch
 # Lemuroid resolves AGP 8.7.1, so the included build has to use the same version
 sed -i "s/com.android.tools.build:gradle:[0-9.]*/com.android.tools.build:gradle:8.7.1/" build.gradle
-cd ..
+cd ../Lemuroid
 
-# App: the patch is based on commit 3625bc1
-git clone https://github.com/Swordfish90/Lemuroid.git
-cd Lemuroid
-git checkout 3625bc121d5d79fd4b80ce930fb0f3236c9334e8 && git switch -c gbc-lcd
-git submodule update --init --recursive
-git am ../lemuroid-gbc-lcd.patch
-
-./gradlew assembleFreeDynamicDebug   # or open the Lemuroid folder in Android Studio
+./gradlew assembleFreeDynamicDebug
 ```
 
-`LibretroDroid` and `Lemuroid` must be sibling folders. Lemuroid's `settings.gradle.kts` uses `includeBuild("../LibretroDroid")` to build against the patched library instead of the JitPack artifact.
-
-The build variant names can change between Lemuroid versions. Run `./gradlew tasks` to see the current `assemble*` tasks. The "free dynamic" variant downloads cores the first time you open a system; use `assembleFreeBundleDebug` to build them into the APK instead.
+`Lemuroid` and `LibretroDroid` must be sibling folders. `settings.gradle.kts` uses `includeBuild("../LibretroDroid")` to build against the patched library. The "free dynamic" variant downloads cores the first time you open a system. Use `assembleFreeBundleDebug` to build the cores into the APK instead.
 
 ## Use
 
