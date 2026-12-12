@@ -12,7 +12,7 @@ When the filter is active, Gambatte's own color correction and frame mixing are 
 
 ## Download
 
-GitHub Actions builds the APK on every push to `main`. Get it from the **latest** release on the Releases page, or from the artifacts of the newest run on the Actions tab.
+GitHub Actions builds the APK on every push to `master`. Get it from the **latest** release on the Releases page, or from the artifacts of the newest run on the Actions tab.
 
 ## Build locally
 
