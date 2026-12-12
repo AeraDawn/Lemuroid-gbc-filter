@@ -48,6 +48,7 @@
         <item>smooth</item>
         <item>crt</item>
         <item>lcd</item>
+        <item>gbc_lcd</item>
     </string-array>
 
     <string-array translatable="false" name="pref_key_shader_filter_display_names">
@@ -56,6 +57,7 @@
         <item>@string/shader_filter_names_smooth</item>
         <item>@string/shader_filter_names_crt</item>
         <item>@string/shader_filter_names_lcd</item>
+        <item>@string/shader_filter_names_gbc_lcd</item>
     </string-array>
 
     <string-array translatable="false" name="pref_key_viewport_alignment_values">

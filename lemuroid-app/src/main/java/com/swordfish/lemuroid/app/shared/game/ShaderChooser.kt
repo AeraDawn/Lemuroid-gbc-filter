@@ -33,6 +33,7 @@ object ShaderChooser {
                     "lcd" -> ShaderConfig.LCD
                     "smooth" -> ShaderConfig.Default
                     "sharp" -> ShaderConfig.Sharp
+                    "gbc_lcd" -> getGBCLCDShaderForSystem(system)
                     else -> getDefaultShaderForSystem(system)
                 }
         }
@@ -41,7 +42,7 @@ object ShaderChooser {
     private fun getDefaultShaderForSystem(system: GameSystem): ShaderConfig {
         return when (system.id) {
             SystemID.GBA -> ShaderConfig.LCD
-            SystemID.GBC -> ShaderConfig.LCD
+            SystemID.GBC -> ShaderConfig.GBCLCD()
             SystemID.GB -> ShaderConfig.LCD
             SystemID.N64 -> ShaderConfig.CRT
             SystemID.GENESIS -> ShaderConfig.CRT
@@ -66,6 +67,29 @@ object ShaderChooser {
             SystemID.WSC -> ShaderConfig.LCD
             SystemID.NINTENDO_3DS -> ShaderConfig.LCD
         }
+    }
+
+    // The GBC LCD filter models the Game Boy Color panel; other systems keep their usual filter.
+    private fun getGBCLCDShaderForSystem(system: GameSystem): ShaderConfig {
+        return when (system.id) {
+            SystemID.GBC -> ShaderConfig.GBCLCD()
+            else -> getDefaultShaderForSystem(system)
+        }
+    }
+
+    /**
+     * The GBC LCD shader does its own color correction and LCD ghosting, so the core's versions
+     * must be off or they would be applied twice.
+     */
+    fun adjustCoreVariablesForShader(
+        shader: ShaderConfig,
+        variables: Map<String, String>,
+    ): Map<String, String> {
+        if (shader !is ShaderConfig.GBCLCD) return variables
+        return variables + mapOf(
+            "gambatte_gbc_color_correction" to "disabled",
+            "gambatte_mix_frames" to "disabled",
+        )
     }
 
     private fun getHDShaderForSystem(

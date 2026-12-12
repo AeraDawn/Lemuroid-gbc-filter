@@ -21,6 +21,14 @@ include(
 
 project(":bundled-cores").projectDir = File("lemuroid-cores/bundled-cores")
 
+// Use the patched LibretroDroid (GBC LCD shader) from ../LibretroDroid instead of the JitPack artifact.
+includeBuild("../LibretroDroid") {
+    dependencySubstitution {
+        substitute(module("com.github.Swordfish90:LibretroDroid"))
+            .using(project(":libretrodroid"))
+    }
+}
+
 fun usePlayDynamicFeatures(): Boolean {
     val task = gradle.startParameter.taskRequests.toString()
     return task.contains("Play") && task.contains("Dynamic")

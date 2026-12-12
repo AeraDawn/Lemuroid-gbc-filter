@@ -27,6 +27,7 @@ import com.swordfish.lemuroid.lib.storage.RomFiles
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.GLRetroViewData
 import com.swordfish.libretrodroid.ImmersiveMode
+import com.swordfish.libretrodroid.ShaderConfig
 import com.swordfish.libretrodroid.Variable
 import com.swordfish.libretrodroid.ViewportAlignment
 import com.swordfish.libretrodroid.VirtualFile
@@ -217,6 +218,17 @@ class GameViewModelRetroGameView(
         requestMicrophone: Boolean,
         enableImmersiveMode: Boolean,
     ): GLRetroViewData {
+        val shaderConfig =
+            ShaderChooser.getShaderForSystem(
+                appContext,
+                hdMode,
+                hdModeQuality,
+                screenFilter,
+                GameSystem.findById(gameData.game.systemId),
+            )
+
+        activeShaderConfig = shaderConfig
+
         return GLRetroViewData(appContext).apply {
             coreFilePath = gameData.coreLibrary
 
@@ -232,16 +244,13 @@ class GameViewModelRetroGameView(
 
             systemDirectory = gameData.systemDirectory.absolutePath
             savesDirectory = gameData.savesDirectory.absolutePath
-            variables = gameData.coreVariables.map { Variable(it.key, it.value) }.toTypedArray()
+            variables =
+                ShaderChooser.adjustCoreVariablesForShader(
+                    shaderConfig,
+                    gameData.coreVariables.associate { it.key to it.value },
+                ).map { Variable(it.key, it.value) }.toTypedArray()
             saveRAMState = gameData.saveRAMData
-            shader =
-                ShaderChooser.getShaderForSystem(
-                    appContext,
-                    hdMode,
-                    hdModeQuality,
-                    screenFilter,
-                    GameSystem.findById(gameData.game.systemId),
-                )
+            shader = shaderConfig
             viewportAlignment =
                 when (alignment) {
                     "top" -> ViewportAlignment.TOP
@@ -304,6 +313,8 @@ class GameViewModelRetroGameView(
         }
     }
 
+    private var activeShaderConfig: ShaderConfig? = null
+
     private suspend fun initializeCoreVariablesFlow() {
         try {
             waitRetroGameViewInitialized()
@@ -327,8 +338,14 @@ class GameViewModelRetroGameView(
     }
 
     private fun updateCoreVariables(options: List<CoreVariable>) {
+        val optionsMap = options.associate { it.key to it.value }
+        val adjustedOptions =
+            activeShaderConfig
+                ?.let { ShaderChooser.adjustCoreVariablesForShader(it, optionsMap) }
+                ?: optionsMap
+
         val updatedVariables =
-            options.map { Variable(it.key, it.value) }
+            adjustedOptions.map { Variable(it.key, it.value) }
                 .toTypedArray()
 
         updatedVariables.forEach {
